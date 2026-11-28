@@ -3,6 +3,7 @@
 Start from the repo root:  streamlit run src/dashboard/app.py
 Reads data only through src/dashboard/data.py. The main view refreshes every 10 seconds.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -18,7 +19,9 @@ import streamlit as st  # noqa: E402
 from contracts import schemas as S  # noqa: E402
 from src.dashboard.data import load_incidents, load_scores  # noqa: E402
 
-REFRESH_SECONDS = 10
+# Demo knobs (tools/demo.ps1): SPARK_REFRESH_SECONDS, SPARK_DEMO_MACHINE (machine selected first).
+REFRESH_SECONDS = int(os.environ.get("SPARK_REFRESH_SECONDS", "10"))
+DEMO_MACHINE = os.environ.get("SPARK_DEMO_MACHINE")
 SCORE_COLUMNS = ["tier1_score", "tier2_score", "ae_score"]
 
 st.set_page_config(page_title="SPARK anomalies", layout="wide")
@@ -28,7 +31,7 @@ st.title("SPARK anomaly detection")
 with st.sidebar:
     source = st.selectbox("Source", S.SOURCES)
     machines = sorted(load_scores(source)["entity_id"].unique())
-    machine = st.selectbox("Machine", machines, index=0 if machines else None,
+    machine = st.selectbox("Machine", machines, index=machines.index(DEMO_MACHINE) if DEMO_MACHINE in machines else 0 if machines else None,
                            placeholder="no scored machines yet")
     st.caption(f"Refreshes every {REFRESH_SECONDS} s.")
 
@@ -38,7 +41,7 @@ def score_chart(scores: pd.DataFrame) -> alt.Chart:
                        var_name="detector", value_name="score")
     x = alt.X("window_start:T", title="window_start (UTC)", scale=alt.Scale(type="utc"))
     lines = alt.Chart(long).mark_line(point=True).encode(
-        x=x, y=alt.Y("score:Q", title="score"),
+        x=x, y=alt.Y("score:Q", title="score (log scale)", scale=alt.Scale(type="symlog")),
         color=alt.Color("detector:N", sort=SCORE_COLUMNS),
         tooltip=[alt.Tooltip("window_start:T", format="%Y-%m-%d %H:%M"), "detector:N",
                  alt.Tooltip("score:Q", format=".3f")],
