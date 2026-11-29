@@ -2,6 +2,7 @@
 
 Checked by tools/check_dashboard.py.
 """
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -10,7 +11,8 @@ import pyarrow.parquet as pq
 
 from contracts import schemas as S
 
-ROOT = Path(__file__).resolve().parents[2]
+# SPARK_DATA_ROOT points the dashboard at another repo-shaped folder (data/scores, data/incidents), e.g. the live demo.
+ROOT = Path(os.environ.get("SPARK_DATA_ROOT") or Path(__file__).resolve().parents[2])
 
 
 def _parquet_files(folder: Path):

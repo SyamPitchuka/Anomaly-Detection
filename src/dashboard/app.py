@@ -3,6 +3,7 @@
 Start from the repo root:  streamlit run src/dashboard/app.py
 Reads data only through src/dashboard/data.py. The main view refreshes every 10 seconds.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -18,8 +19,11 @@ import streamlit as st  # noqa: E402
 from contracts import schemas as S  # noqa: E402
 from src.dashboard.data import load_incidents, load_scores  # noqa: E402
 
-REFRESH_SECONDS = 10
+# Demo knobs (tools/demo.ps1): SPARK_REFRESH_SECONDS, SPARK_DEMO_MACHINE (machine selected first).
+REFRESH_SECONDS = int(os.environ.get("SPARK_REFRESH_SECONDS", "10"))
+DEMO_MACHINE = os.environ.get("SPARK_DEMO_MACHINE")
 SCORE_COLUMNS = ["tier1_score", "tier2_score", "ae_score"]
+ALL_MACHINES = "All machines"
 
 st.set_page_config(page_title="SPARK anomalies", layout="wide")
 st.title("SPARK anomaly detection")
@@ -28,8 +32,8 @@ st.title("SPARK anomaly detection")
 with st.sidebar:
     source = st.selectbox("Source", S.SOURCES)
     machines = sorted(load_scores(source)["entity_id"].unique())
-    machine = st.selectbox("Machine", machines, index=0 if machines else None,
-                           placeholder="no scored machines yet")
+    options = [ALL_MACHINES, *machines]
+    machine = st.selectbox("Machine", options, index=options.index(DEMO_MACHINE) if DEMO_MACHINE in options else 0)
     st.caption(f"Refreshes every {REFRESH_SECONDS} s.")
 
 
@@ -38,7 +42,7 @@ def score_chart(scores: pd.DataFrame) -> alt.Chart:
                        var_name="detector", value_name="score")
     x = alt.X("window_start:T", title="window_start (UTC)", scale=alt.Scale(type="utc"))
     lines = alt.Chart(long).mark_line(point=True).encode(
-        x=x, y=alt.Y("score:Q", title="score"),
+        x=x, y=alt.Y("score:Q", title="score (log scale)", scale=alt.Scale(type="symlog")),
         color=alt.Color("detector:N", sort=SCORE_COLUMNS),
         tooltip=[alt.Tooltip("window_start:T", format="%Y-%m-%d %H:%M"), "detector:N",
                  alt.Tooltip("score:Q", format=".3f")],
@@ -52,6 +56,17 @@ def score_chart(scores: pd.DataFrame) -> alt.Chart:
     return (bands + lines).properties(height=380)
 
 
+def fleet_chart(scores: pd.DataFrame) -> alt.Chart:
+    """All machines: the autoencoder score (the alarm) of every machine, anomalous windows as red points."""
+    x = alt.X("window_start:T", title="window_start (UTC)", scale=alt.Scale(type="utc"))
+    y = alt.Y("ae_score:Q", title="ae_score (log scale)", scale=alt.Scale(type="symlog"))
+    tip = [alt.Tooltip("window_start:T", format="%Y-%m-%d %H:%M"), "entity_id:N", alt.Tooltip("ae_score:Q", format=".3f")]
+    lines = alt.Chart(scores).mark_line().encode(x=x, y=y, color=alt.Color("entity_id:N", title="machine"), tooltip=tip)
+    alarms = alt.Chart(scores[scores["is_anomaly"]]).mark_point(color="crimson", filled=True, size=70).encode(
+        x=x, y=y, tooltip=tip)
+    return (lines + alarms).properties(height=380)
+
+
 def incidents_table(incidents: pd.DataFrame) -> pd.DataFrame:
     table = incidents.sort_values("start_time", ascending=False).reset_index(drop=True)
     table["top_metrics"] = table["top_metrics"].map(lambda m: ", ".join(m) if m is not None else "")
@@ -61,23 +76,31 @@ def incidents_table(incidents: pd.DataFrame) -> pd.DataFrame:
 @st.experimental_fragment(run_every=REFRESH_SECONDS)
 def main_view(source: str, machine: str | None):
     scores, incidents = load_scores(source), load_incidents(source)
+    everything = machine in (None, ALL_MACHINES)
+    if not everything:   # the counters, the chart and the incident table all follow the selected machine
+        scores = scores[scores["entity_id"] == machine]
+        incidents = incidents[incidents["entity_id"] == machine]
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Windows scored", f"{len(scores):,}")
     c2.metric("Anomalous windows", f"{int(scores['is_anomaly'].sum()):,}")
     c3.metric("Incidents", f"{len(incidents):,}")
 
-    st.subheader(f"Scores for {machine}" if machine else "Scores")
-    mine = scores[scores["entity_id"] == machine].sort_values("window_start")
+    st.subheader("Scores for all machines" if everything else f"Scores for {machine}")
+    mine = scores.sort_values("window_start")
     if mine.empty:
-        st.info(f"No scores for {machine or 'any machine'} in {S.PATHS['scores']}/source={source} yet.")
+        st.info(f"No scores for {'any machine' if everything else machine} in {S.PATHS['scores']}/source={source} yet.")
+    elif everything:
+        st.altair_chart(fleet_chart(mine), use_container_width=True)
+        st.caption("One line per machine (autoencoder score, the alarm); red points are windows with is_anomaly = true. "
+                   "Pick a machine to see all three detectors.")
     else:
         st.altair_chart(score_chart(mine), use_container_width=True)
         st.caption("Shaded bands are windows with is_anomaly = true.")
 
     st.subheader("Incidents, newest first")
     if incidents.empty:
-        st.info(f"No incidents in {S.PATHS['incidents']}/source={source} yet.")
+        st.info(f"No incidents for {'any machine' if everything else machine} in {S.PATHS['incidents']}/source={source} yet.")
     else:
         st.dataframe(incidents_table(incidents), use_container_width=True, hide_index=True)
 
