@@ -58,7 +58,7 @@ def test_build_slices_uses_quiet_machines_only(tmp_path):
     assert pick["fleet"] == ["a", "c"]                      # b flagged a window inside the period
     warm = pq.read_table(tmp_path / "data/demo/warmup/data/raw/source=smd/a.parquet")
     live = pq.read_table(tmp_path / "data/demo/live/data/raw/source=smd/a.parquet")
-    assert warm.num_rows == 24 * 60 and live.num_rows == 120 + 30 + 90
+    assert warm.num_rows == 24 * 60 and live.num_rows == 120 + 30 + D.TAIL_MIN
     assert min(live["event_time"].to_pylist()) == at(1680).to_pydatetime()
-    assert pick["seconds_until_fault"] == 48 and pick["live_seconds"] == round(240 * 60 / 150)
+    assert pick["seconds_until_fault"] == 48 and pick["live_seconds"] == round((120 + 30 + D.TAIL_MIN) * 60 / 150)
     assert json.loads((tmp_path / "data/demo/pick.json").read_text())["machine"] == "a"

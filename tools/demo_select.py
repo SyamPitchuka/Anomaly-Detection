@@ -40,7 +40,7 @@ from src.incidents import attribution_eval as A  # noqa: E402
 SOURCE = "smd"
 LEAD_HOURS = 24
 LIVE_LEAD_MIN = 120
-TAIL_MIN = 90
+TAIL_MIN = 60
 MIN_SEGMENT_MIN, MAX_SEGMENT_MIN = 10, 120
 DEFAULT_SPEEDUP = 150
 DEFAULT_FLEET = 4
